@@ -1,0 +1,3 @@
+requests>=2.32
+shapely>=2.0
+tqdm>=4.66
