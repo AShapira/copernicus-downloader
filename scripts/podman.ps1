@@ -3,7 +3,11 @@
 
 $ErrorActionPreference = "Stop"
 $Command = if ($args.Count -ge 1) { [string]$args[0] } else { "help" }
-$CommandArguments = if ($args.Count -ge 2) { [string[]]$args[1..($args.Count - 1)] } else { [string[]]@() }
+$CommandArguments = @(
+    if ($args.Count -ge 2) {
+        $args[1..($args.Count - 1)]
+    }
+)
 $RepoDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $LocalImage = if ($env:COPERNICUS_IMAGE) { $env:COPERNICUS_IMAGE } else { "localhost/copernicus-downloader:dev" }
 $TestImage = if ($env:COPERNICUS_TEST_IMAGE) { $env:COPERNICUS_TEST_IMAGE } else { "localhost/copernicus-downloader:test" }
@@ -220,7 +224,18 @@ function Save-ProductionImage {
 
     $Inspection = (& podman image inspect $TaggedReference | ConvertFrom-Json)[0]
     if ($LASTEXITCODE -ne 0) { throw "Cannot inspect $TaggedReference." }
-    $Digest = [string]$Inspection.Digest
+    $Digest = ""
+    foreach ($Candidate in @($Inspection.RepoDigests)) {
+        if ([string]$Candidate -notlike "$RegistryImage@sha256:*") { continue }
+        & podman manifest inspect ([string]$Candidate) *> $null
+        if ($LASTEXITCODE -eq 0) {
+            $Digest = ([string]$Candidate).Split("@", 2)[1]
+            break
+        }
+    }
+    if (-not $Digest) {
+        $Digest = [string]$Inspection.Digest
+    }
     $License = [string]$Inspection.Config.Labels."org.opencontainers.image.licenses"
     $Source = [string]$Inspection.Config.Labels."org.opencontainers.image.source"
     $Revision = [string]$Inspection.Config.Labels."org.opencontainers.image.revision"

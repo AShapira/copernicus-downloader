@@ -187,8 +187,17 @@ promote_image() {
     local tagged_ref="${REGISTRY_IMAGE}:${version}"
     podman pull "${tagged_ref}"
 
-    local digest license source revision immutable_ref
-    digest="$(podman image inspect --format '{{.Digest}}' "${tagged_ref}")"
+    local digest="" candidate license source revision immutable_ref
+    while IFS= read -r candidate; do
+        [[ "${candidate}" == "${REGISTRY_IMAGE}@sha256:"* ]] || continue
+        if podman manifest inspect "${candidate}" >/dev/null 2>&1; then
+            digest="${candidate#*@}"
+            break
+        fi
+    done < <(podman image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${tagged_ref}")
+    if [[ -z "${digest}" ]]; then
+        digest="$(podman image inspect --format '{{.Digest}}' "${tagged_ref}")"
+    fi
     [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Registry image has no valid sha256 digest"
 
     license="$(podman image inspect --format '{{index .Labels "org.opencontainers.image.licenses"}}' "${tagged_ref}")"

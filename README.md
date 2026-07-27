@@ -497,7 +497,9 @@ release on each target machine:
 ```
 
 The command validates the GPL, source, and revision labels; resolves the
-registry digest; and saves a reference such as:
+top-level OCI index digest when the release carries SBOM/provenance
+attestations (falling back to the image-manifest digest for a single-manifest
+image); and saves a reference such as:
 
 ```text
 ghcr.io/ashapira/copernicus-downloader@sha256:<64-hex-digest>
