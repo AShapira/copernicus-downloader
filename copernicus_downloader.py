@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Alex Shapira
+# SPDX-License-Identifier: GPL-2.0-or-later
 """CDSE Sentinel-2 L2A best-coverage downloader."""
 
 from __future__ import annotations
@@ -124,15 +126,54 @@ def windows_user_env(name: str) -> str | None:
         return None
 
 
+class CredentialError(ValueError):
+    """Raised when a credential source is invalid or ambiguous."""
+
+
+def credential_env(name: str) -> str | None:
+    if name in os.environ:
+        return os.environ[name]
+    return windows_user_env(name)
+
+
+def read_secret_file(name: str, filename: str) -> str:
+    if not filename:
+        raise CredentialError(f"{name}_FILE must name a credential file")
+    try:
+        value = Path(filename).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise CredentialError(f"cannot read credential file configured by {name}_FILE: {exc}") from exc
+    value = value.removesuffix("\n").removesuffix("\r")
+    if not value:
+        raise CredentialError(f"credential file configured by {name}_FILE is empty")
+    return value
+
+
 def get_secret(name: str, cli_value: str | None, prompt: bool = False) -> str | None:
-    if cli_value:
-        return cli_value
-    value = os.environ.get(name) or windows_user_env(name)
-    if value:
-        return value
-    if prompt:
-        return getpass.getpass(f"{name}: ")
-    return None
+    env_value = credential_env(name)
+    file_value = credential_env(f"{name}_FILE")
+    configured_sources = [
+        source
+        for source, value in (("command line", cli_value), (name, env_value), (f"{name}_FILE", file_value))
+        if value is not None
+    ]
+    if len(configured_sources) > 1:
+        raise CredentialError(f"{name} has conflicting sources: {', '.join(configured_sources)}")
+
+    if cli_value is not None:
+        value = cli_value
+    elif env_value is not None:
+        value = env_value
+    elif file_value is not None:
+        return read_secret_file(name, file_value)
+    elif prompt:
+        value = getpass.getpass(f"{name}: ")
+    else:
+        return None
+
+    if not value:
+        raise CredentialError(f"{name} must not be empty")
+    return value
 
 
 class CdseAuth:
@@ -626,8 +667,8 @@ def write_summary(output_dir: Path, selected: list[Candidate]) -> None:
 
 def make_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Find and download best Sentinel-2 L2A CDSE products for a bbox.")
-    parser.add_argument("--username", help="CDSE username. Defaults to CDSE_USERNAME.")
-    parser.add_argument("--password", help="CDSE password. Defaults to CDSE_PASSWORD.")
+    parser.add_argument("--username", help="CDSE username. Prefer CDSE_USERNAME_FILE for containers.")
+    parser.add_argument("--password", help="CDSE password. Prefer CDSE_PASSWORD_FILE for containers.")
     parser.add_argument("--prompt-password", action="store_true", help="Prompt for password when not provided.")
     parser.add_argument("--bbox", nargs=4, type=float, required=True, metavar=("MIN_LON", "MIN_LAT", "MAX_LON", "MAX_LAT"))
     parser.add_argument("--start-date", type=parse_date, help="Search start date, YYYY-MM-DD. Default: now minus 3 years.")
@@ -678,10 +719,17 @@ def main(argv: list[str] | None = None) -> int:
     state_db = args.state_db or output_dir / "state.db"
     configure_logging(output_dir, args.log_level)
 
-    username = get_secret("CDSE_USERNAME", args.username)
-    password = get_secret("CDSE_PASSWORD", args.password, prompt=args.prompt_password)
+    try:
+        username = get_secret("CDSE_USERNAME", args.username)
+        password = get_secret("CDSE_PASSWORD", args.password, prompt=args.prompt_password)
+    except CredentialError as exc:
+        logging.error("Invalid CDSE credential configuration: %s", exc)
+        return 2
     if not username or not password:
-        logging.error("CDSE credentials missing. Provide --username/--password or CDSE_USERNAME/CDSE_PASSWORD.")
+        logging.error(
+            "CDSE credentials missing. Use CDSE_USERNAME_FILE/CDSE_PASSWORD_FILE, "
+            "CDSE_USERNAME/CDSE_PASSWORD, or command-line credentials."
+        )
         return 2
 
     store = StateStore(state_db)

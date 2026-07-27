@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Alex Shapira
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+.git
+.github
+.gitignore
+.podman
+.secrets
+__pycache__
+*.py[cod]
+.pytest_cache
+.venv
+downloads
+validation-dry-run

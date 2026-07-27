@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Alex Shapira
+# SPDX-License-Identifier: GPL-2.0-or-later
+
 import datetime as dt
 import tempfile
 import unittest
@@ -29,6 +32,53 @@ def payload(product_id, tile_id, cloud, publication, footprint=None, content_sta
 
 
 class DownloaderTests(unittest.TestCase):
+    def test_get_secret_reads_file_and_removes_one_trailing_newline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            secret_path = Path(tmp) / "password"
+            secret_path.write_text("  secret value  \n", encoding="utf-8")
+            with mock.patch.dict(cd.os.environ, {"CDSE_PASSWORD_FILE": str(secret_path)}, clear=True):
+                self.assertEqual(cd.get_secret("CDSE_PASSWORD", None), "  secret value  ")
+
+    def test_get_secret_rejects_conflicting_sources(self):
+        with mock.patch.dict(
+            cd.os.environ,
+            {"CDSE_PASSWORD": "environment-secret", "CDSE_PASSWORD_FILE": "/run/secrets/password"},
+            clear=True,
+        ):
+            with self.assertRaisesRegex(cd.CredentialError, "conflicting sources") as raised:
+                cd.get_secret("CDSE_PASSWORD", None)
+        self.assertNotIn("environment-secret", str(raised.exception))
+
+    def test_get_secret_rejects_empty_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            secret_path = Path(tmp) / "password"
+            secret_path.write_text("", encoding="utf-8")
+            with mock.patch.dict(cd.os.environ, {"CDSE_PASSWORD_FILE": str(secret_path)}, clear=True):
+                with self.assertRaisesRegex(cd.CredentialError, "is empty"):
+                    cd.get_secret("CDSE_PASSWORD", None)
+
+    def test_get_secret_rejects_missing_file_without_exposing_a_value(self):
+        with mock.patch.dict(cd.os.environ, {"CDSE_PASSWORD_FILE": "/missing/password"}, clear=True):
+            with self.assertRaisesRegex(cd.CredentialError, "cannot read credential file") as raised:
+                cd.get_secret("CDSE_PASSWORD", None)
+        self.assertNotIn("secret value", str(raised.exception))
+
+    def test_get_secret_rejects_unreadable_file(self):
+        with mock.patch.dict(cd.os.environ, {"CDSE_PASSWORD_FILE": "/run/secrets/password"}, clear=True):
+            with mock.patch.object(Path, "read_text", side_effect=PermissionError("permission denied")):
+                with self.assertRaisesRegex(cd.CredentialError, "permission denied"):
+                    cd.get_secret("CDSE_PASSWORD", None)
+
+    def test_get_secret_preserves_legacy_environment_input(self):
+        with mock.patch.dict(cd.os.environ, {"CDSE_USERNAME": "user@example.com"}, clear=True):
+            self.assertEqual(cd.get_secret("CDSE_USERNAME", None), "user@example.com")
+
+    def test_get_secret_prompts_only_as_fallback(self):
+        with mock.patch.dict(cd.os.environ, {}, clear=True):
+            with mock.patch.object(cd.getpass, "getpass", return_value="prompted-secret") as getpass_mock:
+                self.assertEqual(cd.get_secret("CDSE_PASSWORD", None, prompt=True), "prompted-secret")
+        getpass_mock.assert_called_once_with("CDSE_PASSWORD: ")
+
     def test_partition_dates_splits_by_year(self):
         intervals = cd.partition_dates(dt.date(2025, 12, 30), dt.date(2026, 1, 2))
         self.assertEqual(len(intervals), 2)
