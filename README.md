@@ -7,6 +7,11 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 
+## Production run manuals
+
+- [RHEL 10: rootless Podman production manual](docs/PRODUCTION_RHEL10.md)
+- [Windows 11: Podman Desktop production manual](docs/PRODUCTION_WINDOWS11.md)
+
 A command-line application that searches the
 [Copernicus Data Space Ecosystem (CDSE)](https://dataspace.copernicus.eu/),
 ranks Sentinel-2 Level-2A acquisition dates by area coverage and cloud
@@ -667,6 +672,9 @@ records that resume was unsupported and safely starts from byte zero.
 ├── .github/
 │   ├── dependabot.yml
 │   └── workflows/container.yml
+├── docs/
+│   ├── PRODUCTION_RHEL10.md
+│   └── PRODUCTION_WINDOWS11.md
 ├── scripts/
 │   ├── podman.ps1
 │   └── podman.sh
