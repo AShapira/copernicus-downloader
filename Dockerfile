@@ -14,7 +14,7 @@ ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1
 
 LABEL org.opencontainers.image.title="Copernicus Sentinel-2 Best-Coverage Downloader" \
-      org.opencontainers.image.description="Find and download the best-coverage Sentinel-2 L2A products from CDSE" \
+      org.opencontainers.image.description="Download Sentinel-2 L2A products and build visible-image VRT mosaics" \
       org.opencontainers.image.vendor="Alex Shapira" \
       org.opencontainers.image.licenses="GPL-2.0-or-later" \
       org.opencontainers.image.source="${SOURCE_URL}" \
@@ -33,7 +33,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir --requirement requirements.txt
 
-COPY --chown=downloader:downloader copernicus_downloader.py ./
+COPY --chown=downloader:downloader copernicus_downloader.py copernicus_visible_vrt.py ./
 COPY LICENSE THIRD_PARTY_NOTICES.md /licenses/copernicus-downloader/
 
 USER downloader

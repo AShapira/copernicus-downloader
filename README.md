@@ -48,9 +48,11 @@ PowerShell launcher.
 - Writes a JSON selection summary, SQLite operational state, and a run log.
 
 The downloader retrieves complete `.SAFE` products packaged by CDSE as ZIP
-files. It does not extract, crop, mosaic, reproject, or analyze raster bands.
-QGIS is the selected reproducible geospatial base image; this application does
-not currently invoke QGIS APIs directly.
+files. The downloader itself does not extract, crop, mosaic, reproject, or
+analyze raster bands. The independent `copernicus_visible_vrt.py` processor can
+inspect completed downloads, selectively extract visible imagery, and create
+GDAL Virtual Raster (VRT) mosaics. Both applications use the same reproducible
+QGIS base image.
 
 ## How best coverage is selected
 
@@ -249,8 +251,10 @@ Both launchers expose the same interface:
 | `verify` | Checks rootless prerequisites and hardened runtime behavior. |
 | `test` | Builds the test target and runs the complete unit suite in a hardened container. |
 | `run APP_ARGS...` | Runs the local development image with the output bind mount and secrets. |
+| `process PROCESSOR_ARGS...` | Runs the independent visible-image/VRT processor without CDSE secrets. |
 | `promote VERSION` | Pulls `vMAJOR.MINOR.PATCH`, validates labels, resolves the registry digest, and saves an immutable image reference. |
 | `run-production APP_ARGS...` | Runs only the saved digest-qualified production image. |
+| `process-production PROCESSOR_ARGS...` | Processes completed products with the saved digest-qualified image. |
 | `help` | Displays launcher help. |
 
 Launcher configuration:
@@ -376,6 +380,85 @@ copernicus_downloader.py --bbox MIN_LON MIN_LAT MAX_LON MAX_LAT [options]
 | `--password VALUE` | None | Legacy direct password input; avoid shell exposure. |
 | `--prompt-password` | Disabled | Prompt only when no other password source exists. |
 
+## Visible-image extraction and VRT mosaics
+
+The independent processor scans one completed downloader job, extracts only
+the 10 m true-colour image (`TCI`) and visible reflectance bands (`B04`,
+`B03`, and `B02`), and builds:
+
+```text
+visible/
+├── images/<product>/*.jp2
+├── inventory.json
+└── vrt/
+    ├── tci_all_dates.vrt
+    ├── raw_b04_all_dates.vrt
+    ├── raw_b03_all_dates.vrt
+    ├── raw_b02_all_dates.vrt
+    └── raw_rgb_all_dates.vrt
+```
+
+The TCI VRT is an 8-bit display-ready RGB mosaic. The raw RGB VRT preserves
+the original reflectance values and stacks B04/B03/B02 as red/green/blue. VRT
+source paths are relative, so move or copy the complete `visible/` tree rather
+than an individual VRT.
+
+Set the downloads directory to one logical job. Processing does not need CDSE
+credentials:
+
+```sh
+export COPERNICUS_DOWNLOADS_DIR="$PWD/downloads/job-42"
+./scripts/podman.sh build
+./scripts/podman.sh process --dry-run
+./scripts/podman.sh process
+```
+
+On Windows:
+
+```powershell
+$env:COPERNICUS_DOWNLOADS_DIR = "D:\Copernicus\job-42"
+.\scripts\podman.ps1 build
+.\scripts\podman.ps1 process --dry-run
+.\scripts\podman.ps1 process
+```
+
+The processor validates ZIP paths, required members, raster alignment,
+metadata, existing output CRCs, and free space before extraction. Matching
+images are reused on rerun; unexpected existing content is never overwritten.
+`inventory.json` records cloud, water, cloud-pixel, nodata-pixel, CRS, raster,
+and extraction details. Lowest product cloud cover has priority where dates
+overlap; ties prefer the newest acquisition.
+
+Sentinel products can cross UTM zones. Choose one policy:
+
+| Option | Behavior |
+| --- | --- |
+| `--mixed-crs require-target` | Default. Fail on mixed CRSs unless `--target-crs CRS` is supplied. |
+| `--mixed-crs web-mercator` | Create one virtually reprojected EPSG:3857 mosaic. |
+| `--mixed-crs separate` | Create one native VRT set per CRS. Cannot be combined with `--target-crs`. |
+
+An explicit target can also reproject a single-CRS job:
+
+```sh
+./scripts/podman.sh process --target-crs EPSG:3857
+```
+
+Direct native-Python execution additionally requires the GDAL Python bindings
+and JP2OpenJPEG driver supplied by the pinned QGIS image:
+
+```text
+copernicus_visible_vrt.py --input-dir PATH [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--input-dir PATH` | Required | One downloader job containing completed ZIPs. |
+| `--output-dir PATH` | `<input-dir>/visible` | Extracted images, VRTs, and inventory destination. |
+| `--mixed-crs POLICY` | `require-target` | `require-target`, `web-mercator`, or `separate`. |
+| `--target-crs CRS` | None | GDAL target CRS such as `EPSG:3857`. |
+| `--dry-run` | Disabled | Print discovery, CRS, and space results without writing. |
+| `--log-level LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, or `ERROR`. |
+
 ## Credentials and security
 
 Username and password are resolved independently. Each must come from exactly
@@ -416,7 +499,7 @@ run receives the replacement secrets.
 
 ## Runtime hardening
 
-Every `run`, `verify`, and `run-production` invocation uses:
+Every downloader and processor invocation uses:
 
 - rootless Podman;
 - fixed container UID/GID 10001;
@@ -425,8 +508,10 @@ Every `run`, `verify`, and `run-production` invocation uses:
 - writable 64 MiB `/tmp` tmpfs with `noexec` and `nosuid`;
 - all Linux capabilities dropped;
 - `no-new-privileges`;
-- read-only native Podman secrets;
 - one writable `/downloads` bind mount.
+
+Downloader `run`, `run-production`, and `verify` additionally mount the two
+read-only native Podman secrets. Processor commands do not mount credentials.
 
 The Linux launcher uses SELinux `:Z`. The Windows launcher intentionally omits
 relabeling. The image never includes CDSE credentials.
@@ -678,13 +763,16 @@ records that resume was unsupported and safely starts from byte zero.
 ├── scripts/
 │   ├── podman.ps1
 │   └── podman.sh
-├── tests/test_copernicus_downloader.py
+├── tests/
+│   ├── test_copernicus_downloader.py
+│   └── test_copernicus_visible_vrt.py
 ├── .containerignore
 ├── Dockerfile
 ├── LICENSE
 ├── README.md
 ├── THIRD_PARTY_NOTICES.md
 ├── copernicus_downloader.py
+├── copernicus_visible_vrt.py
 └── requirements.txt
 ```
 
@@ -701,6 +789,9 @@ records that resume was unsupported and safely starts from byte zero.
 - Completed ZIPs are replaced on matching reruns.
 - `--stop-at` does not terminate active transfers.
 - Broad searches are held in memory.
+- Visible processing extracts full tiles and does not crop to the requested
+  downloader bbox.
+- VRT cloud priority uses product/tile metadata, not per-pixel cloud masks.
 - The QGIS base limits published images to linux/amd64.
 - PowerShell behavior must be acceptance-tested on a Windows 11 Podman Desktop
   host; no Windows Podman engine is available on the RHEL development machine.

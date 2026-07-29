@@ -115,11 +115,11 @@ if they show different images or secrets.
 
 Install Git for Windows if it is not already available. In a normal,
 non-elevated PowerShell window, clone the same release tag that will be
-promoted. The commands below use `v0.1.2`:
+promoted. The commands below use `v0.2.0`:
 
 ```powershell
 git clone `
-  --branch v0.1.2 `
+  --branch v0.2.0 `
   --depth 1 `
   https://github.com/AShapira/copernicus-downloader.git
 Set-Location .\copernicus-downloader
@@ -127,7 +127,7 @@ git describe --tags --exact-match
 git status --short
 ```
 
-Expected results are `v0.1.2` and an empty status. Keep the checkout on a local
+Expected results are `v0.2.0` and an empty status. Keep the checkout on a local
 NTFS volume, not in a synchronized OneDrive directory or a network share.
 
 If Windows marks the downloaded launcher as blocked, unblock only that file:
@@ -146,7 +146,7 @@ The default is `downloads` below the repository. A dedicated local data volume
 is preferable for large production transfers:
 
 ```powershell
-$env:COPERNICUS_DOWNLOADS_DIR = "D:\Copernicus\production-v0.1.2"
+$env:COPERNICUS_DOWNLOADS_DIR = "D:\Copernicus\production-v0.2.0"
 New-Item -ItemType Directory -Force $env:COPERNICUS_DOWNLOADS_DIR | Out-Null
 ```
 
@@ -254,12 +254,12 @@ move, or material security-policy change.
 Promotion accepts only a full `vMAJOR.MINOR.PATCH` tag:
 
 ```powershell
-.\scripts\podman.ps1 promote v0.1.2
+.\scripts\podman.ps1 promote v0.2.0
 ```
 
 The launcher:
 
-1. pulls `ghcr.io/ashapira/copernicus-downloader:v0.1.2`;
+1. pulls `ghcr.io/ashapira/copernicus-downloader:v0.2.0`;
 2. validates its GPL license, source, and full Git-revision labels;
 3. resolves the registry SHA-256 digest;
 4. writes the digest-qualified reference to
@@ -390,6 +390,67 @@ ForEach-Object {
 
 Retain `selected_candidates.json`, `state.db`, and
 `copernicus_downloader.log` with the ZIP files.
+
+## 11. Inspect and extract visible imagery
+
+The independent processor does not authenticate to CDSE and does not modify
+the downloaded ZIPs. It extracts only each L2A granule's 10 m TCI, B04, B03,
+and B02 JP2 files, then creates portable VRT mosaics below `visible`.
+
+The processor is included in release `v0.2.0`. After promoting that release,
+use `process-production` for the corresponding immutable-image workflow. Use
+`build` and `process` only for a reviewed development checkout.
+
+Inspect without writing:
+
+```powershell
+.\scripts\podman.ps1 build
+.\scripts\podman.ps1 process --dry-run
+```
+
+Review archive/granule counts, native CRSs, `bytes_to_extract`, metadata, and
+free space. Process a single-CRS job with:
+
+```powershell
+.\scripts\podman.ps1 process
+```
+
+For mixed UTM zones, select one policy:
+
+```powershell
+# Keep one native VRT set per CRS.
+.\scripts\podman.ps1 process --mixed-crs separate
+
+# Build one virtually reprojected mosaic.
+.\scripts\podman.ps1 process --mixed-crs web-mercator
+
+# Supply an explicit target.
+.\scripts\podman.ps1 process --target-crs EPSG:3857
+```
+
+The default policy fails safely on mixed CRSs. Matching images are verified by
+size and ZIP CRC and reused; conflicting output is not overwritten.
+
+Validate:
+
+```powershell
+Get-ChildItem `
+  (Join-Path $env:COPERNICUS_DOWNLOADS_DIR "visible\images") `
+  -Filter *.jp2 -File -Recurse |
+Select-Object Length, FullName
+
+Get-ChildItem `
+  (Join-Path $env:COPERNICUS_DOWNLOADS_DIR "visible\vrt") `
+  -Filter *.vrt -File
+
+Get-Content `
+  (Join-Path $env:COPERNICUS_DOWNLOADS_DIR "visible\inventory.json")
+```
+
+Open `tci_all_dates.vrt` for display-ready colour or
+`raw_rgb_all_dates.vrt` for unscaled reflectance. Keep the complete `visible`
+tree together because VRT references are relative. Processor containers do
+not receive CDSE secrets.
 
 ## Resume after interruption
 
@@ -540,7 +601,7 @@ to the supported Windows/Podman trust path instead.
 ### No promoted image
 
 ```powershell
-.\scripts\podman.ps1 promote v0.1.2
+.\scripts\podman.ps1 promote v0.2.0
 ```
 
 If promotion rejects a label or digest, stop and verify the release and public

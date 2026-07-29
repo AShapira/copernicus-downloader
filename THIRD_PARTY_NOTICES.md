@@ -28,6 +28,10 @@ The application directly installs these Python packages:
 - `shapely`
 - `tqdm`
 
+The visible-image processor directly uses the GDAL Python bindings and
+JP2OpenJPEG driver supplied by the QGIS base image. GDAL and OpenJPEG remain
+under their respective licenses and copyright notices in that image.
+
 Copernicus Data Space Ecosystem services and downloaded Sentinel products are
 not part of this software. Their terms, data licenses, and attribution
 requirements apply independently.

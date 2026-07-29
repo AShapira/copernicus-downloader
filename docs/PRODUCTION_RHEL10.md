@@ -85,11 +85,11 @@ References:
 
 The launcher is part of the release source, while the application runs from the
 published image. Use the same SemVer tag for both. The commands below use
-`v0.1.2`:
+`v0.2.0`:
 
 ```sh
 git clone \
-  --branch v0.1.2 \
+  --branch v0.2.0 \
   --depth 1 \
   https://github.com/AShapira/copernicus-downloader.git
 cd copernicus-downloader
@@ -97,7 +97,7 @@ git describe --tags --exact-match
 git status --short
 ```
 
-Expected results are `v0.1.2` and an empty status. Do not make production-only
+Expected results are `v0.2.0` and an empty status. Do not make production-only
 edits in this checkout. Site-specific state belongs in ignored `.podman/`,
 `.secrets/`, and download directories.
 
@@ -198,12 +198,12 @@ policy change, or material host rebuild.
 Promotion accepts only a full `vMAJOR.MINOR.PATCH` tag:
 
 ```sh
-./scripts/podman.sh promote v0.1.2
+./scripts/podman.sh promote v0.2.0
 ```
 
 The launcher:
 
-1. pulls `ghcr.io/ashapira/copernicus-downloader:v0.1.2`;
+1. pulls `ghcr.io/ashapira/copernicus-downloader:v0.2.0`;
 2. validates its GPL license, source, and full Git-revision labels;
 3. resolves the registry SHA-256 digest;
 4. writes the digest-qualified reference to
@@ -314,6 +314,65 @@ done
 Also retain `selected_candidates.json`, `state.db`, and
 `copernicus_downloader.log` with the ZIP files. They explain what was selected
 and provide the state required for resume.
+
+## 10. Inspect and extract visible imagery
+
+The independent processor does not authenticate to CDSE and does not modify
+the downloaded ZIPs. It extracts only each L2A granule's 10 m TCI, B04, B03,
+and B02 JP2 files, then creates portable VRT mosaics below `visible/`.
+
+The processor is included in release `v0.2.0`. After promoting that release,
+use `process-production` for the same immutable-image guarantee as
+downloading. Use `build` and `process` only for a reviewed development
+checkout.
+
+Inspect without writing:
+
+```sh
+./scripts/podman.sh build
+./scripts/podman.sh process --dry-run
+```
+
+Review the JSON printed to the terminal. Confirm archive/granule counts,
+native CRSs, `bytes_to_extract`, water/cloud/nodata percentages, and available
+space. For a single native CRS, process with:
+
+```sh
+./scripts/podman.sh process
+```
+
+For mixed UTM zones, choose explicitly:
+
+```sh
+# One VRT set per native CRS; no resampling.
+./scripts/podman.sh process --mixed-crs separate
+
+# One virtually reprojected mosaic.
+./scripts/podman.sh process --mixed-crs web-mercator
+
+# Explicit target CRS.
+./scripts/podman.sh process --target-crs EPSG:3857
+```
+
+The default `require-target` policy fails safely when native CRSs differ.
+Matching extracted files are verified by size and ZIP CRC and reused on
+rerun. A conflicting existing file stops processing and is not overwritten.
+
+Validate the result:
+
+```sh
+find "${COPERNICUS_DOWNLOADS_DIR}/visible/images" \
+  -type f -name '*.jp2' -printf '%s %p\n'
+find "${COPERNICUS_DOWNLOADS_DIR}/visible/vrt" \
+  -maxdepth 1 -type f -name '*.vrt' -print
+sed -n '1,260p' \
+  "${COPERNICUS_DOWNLOADS_DIR}/visible/inventory.json"
+```
+
+Open `tci_all_dates.vrt` for display-ready true colour or
+`raw_rgb_all_dates.vrt` for unscaled B04/B03/B02 reflectance. Move or back up
+the complete `visible/` directory because its VRT references are relative.
+Processor commands retain the hardened runtime but do not mount CDSE secrets.
 
 ## Resume after interruption
 
@@ -436,7 +495,7 @@ Never bypass certificate validation for production.
 Run:
 
 ```sh
-./scripts/podman.sh promote v0.1.2
+./scripts/podman.sh promote v0.2.0
 ```
 
 If promotion rejects a label or digest, stop. Do not replace the state file

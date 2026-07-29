@@ -28,9 +28,11 @@ Commands:
   verify                        Verify rootless runtime hardening and mounts.
   test                          Build the test target and run unit tests.
   run [APP_ARGS...]             Run the local image and force /downloads output.
+  process [PROCESSOR_ARGS...]   Inspect/extract visible images with the local image.
   promote VERSION               Pull a vMAJOR.MINOR.PATCH tag and save its
                                 immutable digest after validating OCI labels.
   run-production [APP_ARGS...] Run only the saved digest-qualified image.
+  process-production [ARGS...] Process products with the saved production image.
   help                          Show this help.
 
 Environment:
@@ -98,7 +100,7 @@ function Assert-Secrets {
     }
 }
 
-function Get-RuntimeOptions {
+function Get-BaseRuntimeOptions {
     $Downloads = Get-DownloadsDirectory
     return @(
         "run", "--rm",
@@ -109,7 +111,12 @@ function Get-RuntimeOptions {
         "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
         "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
-        "--volume", "${Downloads}:/downloads",
+        "--volume", "${Downloads}:/downloads"
+    )
+}
+
+function Get-DownloaderRuntimeOptions {
+    return (Get-BaseRuntimeOptions) + @(
         "--secret", "$UsernameSecret,target=cdse_username,type=mount,uid=10001,gid=10001,mode=0400",
         "--secret", "$PasswordSecret,target=cdse_password,type=mount,uid=10001,gid=10001,mode=0400",
         "--env", "CDSE_USERNAME_FILE=/run/secrets/cdse_username",
@@ -160,7 +167,7 @@ function Test-Runtime {
     Assert-Secrets
     & podman image exists $LocalImage
     if ($LASTEXITCODE -ne 0) { throw "Local image not found; run build first." }
-    $Options = Get-RuntimeOptions
+    $Options = Get-DownloaderRuntimeOptions
     $Check = @'
 set -eu
 test "$(id -u)" = 10001
@@ -171,6 +178,7 @@ test "$(stat -c %a /run/secrets/cdse_username)" = 400
 test "$(stat -c %a /run/secrets/cdse_password)" = 400
 test -w /downloads
 test ! -w /app/copernicus_downloader.py
+test ! -w /app/copernicus_visible_vrt.py
 touch /downloads/.podman-write-test
 rm /downloads/.podman-write-test
 printf "Runtime verification passed: uid=10001 gid=10001, secrets=0400, downloads=writable, rootfs=read-only\n"
@@ -195,7 +203,7 @@ function Invoke-Tests {
         "--userns", "keep-id:uid=10001,gid=10001",
         "--read-only",
         "--read-only-tmpfs=false",
-        "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
         "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges",
         "--entrypoint", "python",
@@ -210,8 +218,21 @@ function Start-Image {
         [string[]]$ApplicationArguments
     )
     Assert-Secrets
-    $Options = Get-RuntimeOptions
+    $Options = Get-DownloaderRuntimeOptions
     Invoke-Podman ($Options + @($Image) + $ApplicationArguments + @("--output-dir", "/downloads"))
+}
+
+function Start-Processor {
+    param(
+        [Parameter(Mandatory = $true)][string]$Image,
+        [string[]]$ProcessorArguments
+    )
+    $Options = Get-BaseRuntimeOptions
+    Invoke-Podman (
+        $Options +
+        @("--entrypoint", "python", $Image, "/app/copernicus_visible_vrt.py", "--input-dir", "/downloads") +
+        $ProcessorArguments
+    )
 }
 
 function Save-ProductionImage {
@@ -265,6 +286,18 @@ function Start-Production {
     Start-Image -Image $ImmutableReference -ApplicationArguments $CommandArguments
 }
 
+function Start-ProductionProcessor {
+    if (-not (Test-Path -PathType Leaf $ProductionImageFile)) {
+        throw "No promoted image; run promote VERSION first."
+    }
+    $ImmutableReference = (Get-Content -Raw $ProductionImageFile).Trim()
+    $ApprovedReferencePattern = "^$([regex]::Escape($RegistryImage))@sha256:[0-9a-f]{64}$"
+    if ($ImmutableReference -notmatch $ApprovedReferencePattern) {
+        throw "Saved production image is not an approved digest-qualified GHCR reference."
+    }
+    Start-Processor -Image $ImmutableReference -ProcessorArguments $CommandArguments
+}
+
 switch ($Command.ToLowerInvariant()) {
     { $_ -in @("help", "-h", "--help") } { Show-Usage }
     "build"          { Assert-Podman; Build-Image }
@@ -272,7 +305,9 @@ switch ($Command.ToLowerInvariant()) {
     "verify"         { Assert-Podman; Test-Runtime }
     "test"           { Assert-Podman; Invoke-Tests }
     "run"            { Assert-Podman; Start-Image -Image $LocalImage -ApplicationArguments $CommandArguments }
+    "process"        { Assert-Podman; Start-Processor -Image $LocalImage -ProcessorArguments $CommandArguments }
     "promote"        { Assert-Podman; Save-ProductionImage }
     "run-production" { Assert-Podman; Start-Production }
+    "process-production" { Assert-Podman; Start-ProductionProcessor }
     default          { Show-Usage; throw "Unknown command: $Command" }
 }
